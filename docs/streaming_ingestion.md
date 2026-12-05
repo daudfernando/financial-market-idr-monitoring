@@ -1,6 +1,6 @@
 # Historical Market Event Replay and Streaming Validation
 
-This guide demonstrates how historical one-minute price bars for JPM, BAC, GS, and MS move through a local Kafka broker into Google Cloud Storage (GCS) and BigQuery. It also describes how to collect reproducible engineering evidence for a technical interview.
+This guide demonstrates how historical one-minute price bars for JPM, BAC, GS, and MS move through a local Kafka broker into Google Cloud Storage (GCS) and BigQuery. It includes reproducible validation and performance measurement procedures.
 
 **Scope:** Historical prices downloaded via yfinance are replayed one event at a time. Source event timestamps remain unchanged; replay timestamps reflect the current execution. This is not a live market feed.
 
@@ -111,7 +111,7 @@ The source event timestamp refers to the historical price bar. The replay, consu
 
 Cloud objects (authorized access required): [physical ingestion table](https://console.cloud.google.com/bigquery?project=jcdeah-009&p=jcdeah-009&d=daud_finalproject&t=demo_streaming_events&page=table) and [deduplicated view](https://console.cloud.google.com/bigquery?project=jcdeah-009&p=jcdeah-009&d=daud_finalproject_demo&t=demo_streaming_events&page=table).
 
-## 6. Inspect immutable raw evidence
+## 6. Inspect raw event records
 
 Open the [incremental GCS folder](https://console.cloud.google.com/storage/browser/jcdeah-009-daud-finalproject/final-project/demo/incremental?project=jcdeah-009), select the run ID, and inspect its `raw/` folder.
 
@@ -169,21 +169,7 @@ Record actual results in a table after execution:
 
 A benchmark has not been published here. Preserve actual logs and report values when documenting results; do not replace missing measurements with estimates.
 
-## 9. Technical interview demo (2–3 minutes)
-
-Suggested recording sequence:
-
-| Time | Show | Explain |
-| --- | --- | --- |
-| 0:00–0:30 | [Architecture](../README.md#architecture) | Why financial analysts need traceable market and exchange-rate data. |
-| 0:30–1:00 | Producer and consumer logs; independent Kafka reader | Historical replay, event identity, broker acknowledgement, and validation. |
-| 1:00–1:30 | GCS raw envelope and BigQuery run-specific query | How the same event is traceable across systems; acceptance versus visibility. |
-| 1:30–2:00 | Actual report.json and benchmark measurements | Reconciliation, failure detection, and the distinction between verified results and targets. |
-| 2:00–2:45 | Analytical marts and dashboard | How the separate snapshot workflow produces indicative IDR valuations; clarify limitations. |
-
-For the portfolio, capture screenshots from real runs, with credentials, tokens, account details, and sensitive cloud metadata redacted. A video should demonstrate actual execution rather than present this outline as completed work.
-
-## 10. Relationship to analytical marts
+## 9. Relationship to analytical marts
 
 The per-event demonstration writes to separate tables and does not automatically update dashboard marts. To refresh the analytical marts using the full active candidate:
 
