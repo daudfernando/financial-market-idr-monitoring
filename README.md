@@ -1,69 +1,120 @@
 # Financial Market & IDR Exposure Monitoring
 
-Portofolio Data Engineering, Daud Fernando, Purwadhika JCDEAH-009.
+**End-to-end financial data engineering | Batch ingestion, event replay, data quality, and analytics**
 
-Pipeline menggabungkan histori empat saham finansial AS dengan kurs BI JISDOR untuk memantau nilai indikatif dalam rupiah. Pengguna analitik dapat membandingkan saham, melihat pengaruh harga dan kurs, serta menelusuri asal angka di dashboard.
+This portfolio project builds an auditable data pipeline that combines historical US financial-sector equity prices with Bank Indonesia's official JISDOR USD/IDR exchange rates. It turns separate market and FX datasets into consistent, traceable analytical models for monitoring indicative asset values in Indonesian rupiah.
 
-## Cakupan data
+Built by Daud Fernando as a Data Engineering capstone at Purwadhika (JCDEAH-009).
 
-| Data | Sumber dan grain | Kegunaan |
-|---|---|---|
-| Kurs USD/IDR | BI JISDOR, tanggal dan mata uang | Konversi nilai ke rupiah |
-| JPM, BAC, GS, MS | Yahoo Finance melalui yfinance, bar satu menit | Histori harga dan perbandingan saham |
-| Referensi saham | Daftar manual empat emiten, satu baris per symbol | Nama perusahaan dan mata uang |
-| Mart analitik | Harga, kurs dan dimensi saham | Nilai per saham, return dan sinyal simulasi |
+## Business problem
 
-Harga menggunakan histori asli yang dikirim ulang melalui Kafka. Ini bukan feed harga live. Quantity satu saham; sinyal SMA3/SMA8 adalah simulasi aturan, bukan hasil backtest atau rekomendasi investasi. Ketersediaan tanggal mengikuti sumber, termasuk akhir pekan dan hari libur.
+A financial analyst monitoring foreign-currency assets needs to understand how both market prices and exchange rates affect their indicative domestic-currency value. Combining these datasets manually makes it difficult to maintain consistent dates, reproduce results, identify missing records, and trace dashboard figures back to their sources.
 
-## Alur
+This project demonstrates how an automated data platform can address those challenges through:
+
+- Scheduled ingestion of official daily exchange rates.
+- Historical market-event replay through Kafka.
+- Validated and deduplicated data in cloud storage and a data warehouse.
+- Reusable analytical models with source-to-mart reconciliation.
+- Monitoring views for comparing financial stocks and tracking indicative IDR values and returns.
+
+## Data sources and scope
+
+| Dataset | Source and grain | Purpose |
+| --- | --- | --- |
+| USD/IDR exchange rate | Bank Indonesia JISDOR; date and currency | Currency conversion |
+| JPM, BAC, GS, MS | Yahoo Finance via yfinance; one-minute historical bars | Historical equity prices and comparison |
+| Equity reference data | Manual reference list; one row per symbol | Company and currency attributes |
+| Analytical marts | Prices, exchange rates, and equity dimensions | Per-share indicative values, returns, and simulated signals |
+
+The indicative valuation assumes one share. SMA3/SMA8 signals are simulated rules, not backtested investment strategies or recommendations. Dates depend on source availability, including weekends and market holidays. Kafka replays historical data; it is not a live market-price feed.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-  BI[BI JISDOR] --> B[Airflow atau manual, YAML yang sama]
+  BI[Bank Indonesia JISDOR] --> B[Airflow or manual execution]
   B --> G[GCS raw]
   G --> S[Spark]
   S --> P[GCS processed]
   P --> FX[BigQuery fact_jisdor_daily]
-  Y[Yahoo histori] --> K[Python producer, Kafka, consumer]
-  K --> R[GCS raw dan valid]
-  R --> ST[BigQuery snapshot saham]
-  K --> E[GCS raw per event, BigQuery tabel demo]
+  Y[Historical Yahoo Finance prices] --> K[Python producer, Kafka, consumer]
+  K --> R[GCS raw and validated]
+  R --> ST[BigQuery equity snapshot]
+  K --> E[GCS per-event raw and BigQuery demo tables]
   FX --> D[dbt]
   ST --> D
   DIM[dim_saham] --> D
-  D --> M[Mart monitoring dan latest]
-  M --> L[Looker atau dashboard HTML]
-  B -. gagal .-> MAIL[Mailpit lokal]
+  D --> M[Monitoring and latest marts]
+  M --> L[Looker or HTML dashboard]
+  B -. Failure alert .-> MAIL[Local Mailpit]
 ```
 
-Replay snapshot memuat GCS setelah seluruh pesan selesai, lalu dbt membangun mart. Demo per event melakukan streaming insert ke tabel terpisah; tabel tersebut tidak otomatis memperbarui mart dashboard.
+![Pipeline architecture](docs/arsitektur_project_icons.png)
 
-![Arsitektur pipeline](docs/arsitektur_project_icons.png)
+The batch workflow supports both scheduled Airflow execution and manual execution using the same YAML configuration. Snapshot replay loads GCS data after all messages have been processed, then dbt builds the analytical marts. The per-event streaming demonstration inserts into separate tables and does not automatically refresh the dashboard marts.
 
-## Struktur
+## Technology stack
+
+| Layer | Tools |
+| --- | --- |
+| Extraction and application logic | Python, BI JISDOR, yfinance |
+| Orchestration | Apache Airflow, YAML |
+| Event streaming | Apache Kafka |
+| Batch transformation | Apache Spark |
+| Cloud storage | Google Cloud Storage |
+| Data warehouse | BigQuery |
+| Analytics engineering | dbt, SQL |
+| Presentation | Looker-compatible marts, HTML dashboard |
+| Local infrastructure and alerts | Docker Compose, Mailpit |
+| Testing and code quality | unittest, dbt tests, Ruff |
+
+## Engineering design and reliability
+
+| Control | Approach |
+| --- | --- |
+| Data contracts | Validate market-event structure before downstream processing |
+| Raw data integrity | Validate raw-data hashes |
+| Duplicate records | Apply deduplication checks |
+| Reconciliation | Compare loaded record counts, date coverage, and mart outputs |
+| Failure handling | Test sink failures and stop dependent tasks when required stages fail |
+| Traceability | Document data grain, medallion layers, and dbt lineage |
+| Reusable orchestration | Share business logic between Airflow tasks and manual commands |
+| Secrets management | Keep generated environment files and credentials local |
+
+These controls are documented in the repository and represented in its validation and testing workflows. Measured throughput, latency, and test-pass totals are not claimed here without recorded benchmark results.
+
+## Repository structure
 
 ```text
-jalankan.py                     satu entry point command
-config/pipeline_kurs.yaml        task ID, parameter, dependensi dan jadwal
-operator_pipeline/              operator Airflow, eksekusi, koneksi, GCS, BigQuery, alert
+jalankan.py                     CLI entry point
+config/pipeline_kurs.yaml        Task IDs, parameters, dependencies, schedule
+operator_pipeline/              Airflow operators, execution, connections, alerts
 scripts/
-  ekstraksi/                    ambil kurs dan histori saham
-  transformasi/                 bersihkan kurs dengan Spark
-  pemuatan/                     simpan sumber dan muat warehouse
-  streaming/                    kontrak event, producer, consumer dan replay
-  pipeline/                     orkestrasi persiapan dan replay lengkap
-  validasi/                     rekonsiliasi, cakupan tanggal dan mart
-  persiapan/                    konfigurasi lokal dan bucket
-  laporan/                      ekspor dashboard, Excel dan dbt Docs
-analytics/models/               silver, dimensi, gold dan pengujian dbt
-airflow/                        DAG dan image Spark
+  ekstraksi/                    Extract exchange rates and equity history
+  transformasi/                 Clean exchange rates with Spark
+  pemuatan/                     Persist sources and load the warehouse
+  streaming/                    Event contracts, producer, consumer, replay
+  pipeline/                     Preparation and end-to-end replay orchestration
+  validasi/                     Reconciliation, date coverage, mart validation
+  persiapan/                    Local configuration and bucket setup
+  laporan/                      Dashboard, Excel, and dbt Docs exports
+analytics/models/               Silver, dimensions, gold, and dbt tests
+airflow/                        DAG and Spark image
 ```
 
-Semua task kurs menggunakan `OperatorKurs`; fungsi bisnis tidak ditulis ulang di DAG. Nama model BigQuery dipertahankan agar koneksi dashboard tetap kompatibel.
+All exchange-rate tasks use `OperatorKurs`; business logic is not duplicated inside the DAG. Existing BigQuery model names are retained for dashboard compatibility. The original command and file names are preserved.
 
-## Setup, Windows PowerShell
+## Getting started (Windows PowerShell)
 
-Prasyarat: Python 3.11 atau lebih baru, Docker Desktop dengan Linux containers, Google Cloud CLI dan akses GCS/BigQuery pada project yang dikonfigurasi. Spark dijalankan dalam container Airflow. Resource cloud memakai `jcdeah-009`, region `asia-southeast2`; repository publik tidak memberikan izin mengakses project tersebut.
+Prerequisites:
+
+- Python 3.11 or later
+- Docker Desktop with Linux containers
+- Google Cloud CLI
+- Authorized access to a configured GCS and BigQuery project
+
+Spark runs inside the Airflow container. The original capstone uses the GCP project `jcdeah-009` in `asia-southeast2`. Public repository access does not grant access to that cloud project. Use your own authorized cloud resources and verify the configuration and billing before running.
 
 ```powershell
 python -m venv .venv
@@ -74,46 +125,43 @@ docker compose --env-file .env.airflow -f compose.yaml -f compose.streaming.yaml
 docker compose --env-file .env.airflow -f compose.yaml -f compose.streaming.yaml -f compose.analytics.yaml --profile streaming --profile analytics up -d --wait airflow kafka
 ```
 
-Jika bucket belum tersedia, buat dengan `jalankan.py siapkan-bucket --project jcdeah-009 --bucket jcdeah-009-daud-finalproject --use-local-adc`. Periksa izin dan konfigurasi sebelum menggunakan project milik sendiri. `.env.airflow` dan credential dibuat/disimpan lokal, bukan di Git.
+If a bucket is not available, the original setup command is:
 
-## Menjalankan pipeline
+```powershell
+.\.venv\Scripts\python.exe jalankan.py siapkan-bucket --project jcdeah-009 --bucket jcdeah-009-daud-finalproject --use-local-adc
+```
 
-| Tujuan | Command PowerShell |
-|---|---|
-| Perbarui sumber sampai mart | `.\.venv\Scripts\python.exe jalankan.py siapkan-data` |
-| Hanya perbarui arsip saham | `.\.venv\Scripts\python.exe jalankan.py ambil-saham --activate` |
-| Replay lengkap sampai mart | `.\.venv\Scripts\python.exe jalankan.py replay-lengkap` |
-| Batch manual di container Spark | `docker compose --env-file .env.airflow -f compose.yaml exec -T airflow python jalankan.py batch` |
-| Baca tiga pesan Kafka | `.\.venv\Scripts\python.exe jalankan.py lihat-kafka` |
-| Audit mart | `.\.venv\Scripts\python.exe jalankan.py periksa-mart --use-local-adc` |
-| Dokumentasi lineage | `.\.venv\Scripts\python.exe jalankan.py lihat-lineage --refresh` |
+Replace the project and bucket arguments with your authorized resource names as needed, and review all related configuration. The generated `.env.airflow` file and credentials must remain local.
 
-Jalankan satu persiapan pada satu waktu. `siapkan-data` mengambil sumber, menunggu DAG batch sukses, lalu menjalankan replay dan dbt. Pipeline berhenti jika tahap wajib gagal.
+## Running the pipeline
 
-Replay per event, setelah setup data awal selesai:
+| Operation | PowerShell command |
+| --- | --- |
+| Refresh sources through analytical marts | `.\.venv\Scripts\python.exe jalankan.py siapkan-data` |
+| Refresh the equity archive only | `.\.venv\Scripts\python.exe jalankan.py ambil-saham --activate` |
+| Run the full replay through marts | `.\.venv\Scripts\python.exe jalankan.py replay-lengkap` |
+| Execute the batch manually in the Spark container | `docker compose --env-file .env.airflow -f compose.yaml exec -T airflow python jalankan.py batch` |
+| Inspect three Kafka messages | `.\.venv\Scripts\python.exe jalankan.py lihat-kafka` |
+| Audit analytical marts | `.\.venv\Scripts\python.exe jalankan.py periksa-mart --use-local-adc` |
+| Refresh lineage documentation | `.\.venv\Scripts\python.exe jalankan.py lihat-lineage --refresh` |
+
+Run only one preparation process at a time. The `siapkan-data` command extracts the sources, waits for successful completion of the batch DAG, then runs replay and dbt. The pipeline stops if a required stage fails.
+
+For a limited per-event streaming demonstration after initial data setup:
 
 ```powershell
 docker compose --env-file .env.airflow -f compose.yaml -f compose.streaming.yaml --profile streaming run --rm market /workspace/jalankan.py replay-event --limit 40 --interval 2
 ```
 
-Transformasi manual satu run memakai fungsi yang sama dengan task Airflow:
+To execute a transformation for an existing source run:
 
 ```powershell
 docker compose --env-file .env.airflow -f compose.yaml exec -T airflow python jalankan.py batch --task transform_spark --run-id SOURCE_RUN_ID
 ```
 
-SOURCE_RUN_ID harus berasal dari pengambilan yang valid dan raw GCS sudah diunggah. Mode otomatis: DAG `jisdor_daily`, pukul 18.00 WIB selama container aktif dan DAG tidak paused. Cara menguji alert terdapat pada dokumentasi batch.
+The source run ID must come from a valid extraction with raw data already uploaded to GCS. Automatic execution uses the `jisdor_daily` DAG at 18:00 WIB (UTC+7), while the container is running and the DAG is unpaused. See the batch documentation for alert-testing instructions.
 
-## Dokumentasi
-
-- [Standar modul, error dan pengembangan](docs/standar_pengembangan.md)
-- [Batch manual dan otomatis](docs/bigquery_batch.md)
-- [Streaming dan bukti ingestion per event](docs/streaming_ingestion.md)
-- [Medallion, grain dan lineage](docs/medallion_bronze_silver_gold.md)
-- [Transformasi dan penggunaan mart](docs/demo_analytics.md)
-- [Definisi sinyal](docs/stock_signals.md)
-
-## Pengujian
+## Testing and validation
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
@@ -123,15 +171,46 @@ docker compose --env-file .env.airflow -f compose.yaml exec -T airflow python -m
 docker compose --env-file .env.airflow -f compose.yaml -f compose.analytics.yaml --profile analytics run --rm dbt build
 ```
 
-Unit test lokal tidak memerlukan credential cloud. Test Spark berjalan di container; dbt build memerlukan akses BigQuery. Validasi meliputi kontrak event, hash raw, deduplikasi, jumlah load, kegagalan sink, rekonsiliasi dan penghentian task lanjutan saat error.
+Local unit tests do not require cloud credentials. Spark tests run inside the container; dbt build requires BigQuery access. Validation covers event contracts, raw hashes, deduplication, load counts, sink failures, reconciliation, and failure propagation.
 
-## Akses hasil
+## Analytical outputs and demo
 
-- [Airflow](http://localhost:8085), [Mailpit](http://localhost:8025), [dbt Docs](http://localhost:8086).
-- [BigQuery](https://console.cloud.google.com/bigquery?project=jcdeah-009), dataset `daud_finalproject` dan `daud_finalproject_demo`.
-- Dashboard HTML: `dashboard/index.html`, data dibuat ulang melalui pipeline.
-- Looker: hubungkan `mart_stock_monitoring` untuk histori dan `mart_stock_latest` untuk status terakhir. URL report belum disertakan.
+- Historical monitoring model: `mart_stock_monitoring`.
+- Latest-status model: `mart_stock_latest`.
+- BigQuery datasets: `daud_finalproject` and `daud_finalproject_demo`.
+- HTML dashboard: [dashboard/index.html](dashboard/index.html); data is regenerated by the pipeline.
+- Looker: connect the historical and latest marts. A public report URL is not currently provided.
+- Local services: [Airflow](http://localhost:8085), [Mailpit](http://localhost:8025), [dbt Docs](http://localhost:8086).
+- [BigQuery console](https://console.cloud.google.com/bigquery?project=jcdeah-009) (authorized users only).
 
-Credential, data lokal, hasil ekspor dan catatan presentasi tidak dipublikasikan. PostgreSQL adalah metadata Airflow; ingestion tabel bisnis PostgreSQL dan scraping HTML tidak termasuk implementasi saat ini. Dataflow tidak digunakan. Histori menit Yahoo memiliki batas ketersediaan; arsip lokal diperlukan untuk replay tanggal lama. Publikasi kode tidak memindahkan hak data pihak ketiga.
+## Further documentation
 
-Sumber: [BI JISDOR](https://www.bi.go.id/biwebservice/wskursbi.asmx?op=getSubKursJisdor3), [Yahoo Finance](https://finance.yahoo.com/), [yfinance](https://ranaroussi.github.io/yfinance/).
+The linked technical guides retain their original file names and may be in Indonesian.
+
+- [Module standards, error handling, and development](docs/standar_pengembangan.md)
+- [Manual and automated batch processing](docs/bigquery_batch.md)
+- [Streaming ingestion and per-event evidence](docs/streaming_ingestion.md)
+- [Medallion architecture, grain, and lineage](docs/medallion_bronze_silver_gold.md)
+- [Transformations and analytical mart usage](docs/demo_analytics.md)
+- [Signal definitions](docs/stock_signals.md)
+
+## Limitations and next steps
+
+- Historical market replay is not a live data feed. Yahoo Finance minute-level history has availability limits; older replay dates require an existing local archive.
+- The per-event demo writes to separate tables and does not automatically refresh dashboard marts.
+- PostgreSQL serves as Airflow metadata storage. Business-table ingestion from PostgreSQL, HTML scraping, and Dataflow are outside the current implementation.
+- Credentials, local data, exported results, and presentation notes are not published.
+- Publishing source code does not transfer rights to third-party data.
+- Potential enhancements include documented runtime benchmarks, automated CI validation, and a publicly accessible demo with non-sensitive data.
+
+## Sources
+
+- [Bank Indonesia JISDOR web service](https://www.bi.go.id/biwebservice/wskursbi.asmx?op=getSubKursJisdor3)
+- [Yahoo Finance](https://finance.yahoo.com/)
+- [yfinance documentation](https://ranaroussi.github.io/yfinance/)
+
+---
+
+**Author:** [Daud Fernando](https://github.com/daudfernando) · Data Engineering & Analytics | Banking & Financial Services
+
+Independent educational portfolio project; not a production banking or investment system.
